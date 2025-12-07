@@ -42,6 +42,7 @@ def main():
         etl_processor_config["domain"] = config["domain"]
 
         crawler_config["visited_urls"] = visited_urls
+        etl_processor_config["visited_urls"] = visited_urls
 
         # Set common headers if not already specified
         if "http_headers" not in crawler_config:
@@ -88,6 +89,7 @@ def main():
         :param frame: Description
         """
         print("\nTermination signal received. Shutting down worker processes...")
+        
         for p in processes:
             if p.is_alive():
                 p.terminate()

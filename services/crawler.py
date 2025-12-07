@@ -18,7 +18,6 @@ class Crawler:
             seed_urls: list[str],
             http_headers: dict,
             max_redirects: int = 5,
-            max_url_length: int = 2048,
             timeout: float = 30.0,
             sleep_interval: list[float] = [1.0, 10.0],
     ):
@@ -31,7 +30,6 @@ class Crawler:
         :param seed_urls: List of seed URLs to start crawling from
         :param http_headers: HTTP headers to use for requests
         :param max_redirects: Maximum number of redirects to follow
-        :param max_url_length: Maximum permissible length of URL to crawl
         :param timeout: Timeout for HTTP requests
         :param sleep_interval: Sleep interval between requests to avoid rate limiting
         """
@@ -41,7 +39,6 @@ class Crawler:
         self.max_redirects = max_redirects
         self.timeout = timeout
         self.sleep_interval = sleep_interval
-        self.max_url_length = max_url_length
         self.domain = domain
         self.robots_parsers = asyncio.run(self.load_robots_txt(f"https://{domain}"))
         for url in seed_urls:
@@ -69,35 +66,23 @@ class Crawler:
                 rp.parse(response.text.splitlines())
                 return rp
         except Exception as e:
-            print(f"Failed to load robots.txt from {robots_url}: {e}")
+            print(f"[CRAWLER] Failed to load robots.txt from {robots_url}: {e}")
             return None
         
         
     async def sanitize_url(self, url: str) -> tuple[bool, str | None]:
         """
         Sanitize and validate the given URL before crawling.
-        based on domain, robots.txt, length, and visited status.
+        based on robots.txt.
         
         :param url: crawl URL string
 
         :return: tuple[bool, str | None]: (is_valid, reason_if_invalid)
         """
-        url_parse_obj = urlparse(url)
-        domain = url_parse_obj.netloc
-        # Check if the URL belongs to the target domain
-        # If not, add it to the correct domain's queue
-        if domain != self.domain:
-            if domain in self.global_data_store:
-                self.global_data_store[domain]["url_queue"].put(url)
-            return False, f"Domain mismatch added to its correct queue {self.domain} vs {domain}"
-        
-        # Check robots.txt rules, URL length, and visited status
+
+        # Check robots.txt rules
         if self.robots_parsers is not None and not self.robots_parsers.can_fetch("*", url):
             return False, "Blocked by robots.txt"
-        if len(url) > self.max_url_length:
-            return False, "URL too long"
-        if url in self.visited_urls:
-            return False, "URL already visited"
         self.visited_urls[url] = True
         return True, None
     
@@ -138,13 +123,13 @@ class Crawler:
 
             status, reason = await self.sanitize_url(url)
             if status is False:
-                print(f"Skipping: {url} Reason: {reason}")
+                print(f"[CRAWLER] Skipping: {url} Reason: {reason}")
                 continue
             # Sleep randomly within the specified interval to avoid rate limiting
             await asyncio.sleep(random.uniform(*self.sleep_interval))
             content, status_code = await self.fetch_data(url)
             if status_code == 200:
-                print(f"Fetched: {url}")
+                print(f"[CRAWLER] Fetched: {url}")
                 self.global_data_store[self.domain]["data_queue"].put((url, content))
             else:
-                print(f"Failed to fetch {url}: Status code {status_code}")
+                print(f"[CRAWLER] Failed to fetch {url}: Status code {status_code}")

@@ -5,7 +5,7 @@ import asyncio
 import multiprocessing
 from typing import Dict, List
 from io import StringIO
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import aiofiles
 from bs4 import BeautifulSoup
@@ -22,25 +22,31 @@ class ETLProcessor:
     def __init__(
             self,
             global_data_store: Dict[str, Dict[str, multiprocessing.Queue]],
+            visited_urls: Dict[str, bool],
             domain: str,
             data_header_keys: list[str],
             prompt: str,
-            file_type: str
+            file_type: str,
+            max_url_length: int = 2048
         ):
         """
         Initialize the ETLProcessor with configuration parameters.
         
         :param global_data_store: Shared data store across processes
+        :param visited_urls: Shared visited URLs across processes
         :param domain: Domain to process
         :param data_header_keys: Data points for structured output
         :param prompt: Prompt template for GROQ API
         :param file_type: Output file type (e.g., data/csv, data/json)
+        :param max_url_length: Maximum permissible length of a URL
         """
         self.global_data_store = global_data_store
+        self.visited_urls = visited_urls
         self.domain = domain
         self.data_header_keys = data_header_keys
         self.prompt = prompt
         self.file_type = file_type
+        self.max_url_length = max_url_length
 
     async def extract(self, url: str, content: str) -> tuple[set, str]:
         """
@@ -115,6 +121,31 @@ class ETLProcessor:
                 json_lines += json.dumps(item) + "\n"
             async with aiofiles.open(file_path, mode="a", encoding="utf-8") as f:
                 await f.write(json_lines)
+
+    async def sanitize_url(self, url: str) -> tuple[bool, str | None]:
+        """
+        Sanitize and validate the given URL before adding to queue.
+        based on domain, length, and visited status.
+        
+        :param url: crawl URL string
+
+        :return: tuple[bool, str | None]: (is_valid, reason_if_invalid)
+        """
+
+        # Check URL length and visited status
+        if len(url) > self.max_url_length:
+            return False, "URL too long"
+        if url in self.visited_urls:
+            return False, "URL already visited"
+        
+        url_parse_obj = urlparse(url)
+        domain = url_parse_obj.netloc
+        # Check if the URL belongs to the target domain
+        # If not, add it to the correct domain's queue
+        if domain != self.domain and domain in self.global_data_store:
+            self.global_data_store[domain]["url_queue"].put(url)
+            return False, f"Domain mismatch added to its correct queue {self.domain} vs {domain}"
+        return True, None
     
     async def process(self):
         """
@@ -134,13 +165,17 @@ class ETLProcessor:
             )
             next_urls, cleaned_content = await self.extract(url, content)
             for n_url in next_urls:
+                status, reason = await self.sanitize_url(n_url)
+                if status is False:
+                    print(f"[ETL] Skipping: {n_url} Reason: {reason}")
+                    continue
                 self.global_data_store[self.domain]["url_queue"].put(n_url)
-            print("Updated queue with new URLs from ETLProcessor." 
-                  f"Newly added {len(next_urls)} URLs."
-                  f"Total {self.global_data_store[self.domain]['url_queue'].qsize()} URLs.")
+            print("[ETL] Updated queue with new URLs from ETLProcessor." 
+                  f" Newly added {len(next_urls)} URLs."
+                  f" Total {self.global_data_store[self.domain]['url_queue'].qsize()} URLs.")
             transformed_content = await self.transform(cleaned_content)
             if transformed_content:
-                print(f"Newly extracted {len(transformed_content)} items from {url}.")
+                print(f"[ETL] Newly extracted {len(transformed_content)} items from {url}.")
                 await self.load(transformed_content)
 
 
@@ -180,14 +215,14 @@ async def infer_product_data(prompt: str, content: str) -> List[Dict]:
     
     except RateLimitError:
         #Rotate to the next API key on rate limit error
-        print("Rate limit exceeded. Retrying after a short delay...")
+        print("[ETL] Rate limit exceeded. Retrying after a short delay...")
         await asyncio.sleep(2)
         current_key_index = (current_key_index + 1) % limit
         client = Groq(api_key=GROQ_API_KEY[current_key_index])
         return await infer_product_data(prompt, content)
     
     except Exception as e:
-        print(f"Error during inference: {e}")
+        print(f"[ETL] Error during inference: {e}")
         return []
 
 def extract_json_from_markdown(text: str) -> tuple[str, bool]:
@@ -223,8 +258,8 @@ def extract_json_from_markdown(text: str) -> tuple[str, bool]:
 
             return json_string
         except Exception as e:
-            print(f"Error extracting JSON from markdown: {e}")
+            print(f"[ETL] Error extracting JSON from markdown: {e}")
             return "[]"
-    print("No JSON markdown fences found.")
+    print("[ETL] No JSON markdown fences found.")
     return "[]"
         
