@@ -42,7 +42,7 @@ def main():
         etl_processor_config = config.get("etl_processor", {})
         
         # Initialize queues for each domain and store them in the global data store.
-        if not config["domain"] in global_data_store:
+        if config["domain"] not in global_data_store:
             data_queue = mp_manager.Queue()
             url_queue = mp_manager.Queue()
             global_data_store[config["domain"]] = {
@@ -52,7 +52,8 @@ def main():
             seed_urls = crawler_config.get("seed_urls", [])
             for url in seed_urls:
                 url_queue.put(url)
-            del crawler_config["seed_urls"]
+        
+        del crawler_config["seed_urls"]
 
         crawler_config["global_data_store"] = global_data_store
         etl_processor_config["global_data_store"] = global_data_store

@@ -91,14 +91,22 @@ class Crawler:
 
         :return: tuple[str, int]: Response content and status code
         """
-        async with httpx.AsyncClient(
-            headers=self.http_headers,
-            follow_redirects=self.max_redirects > 0,
-            max_redirects=self.max_redirects,
-            timeout=self.timeout,
-        ) as client:
-            response = await client.get(url)
-            return response.text, response.status_code
+        while True:
+            retry = 0
+            try:
+                async with httpx.AsyncClient(
+                    headers=self.http_headers,
+                    follow_redirects=self.max_redirects > 0,
+                    max_redirects=self.max_redirects,
+                    timeout=self.timeout,
+                ) as client:
+                    response = await client.get(url)
+                    return response.text, response.status_code
+            except (httpx.ReadTimeout, httpx.ConnectTimeout):
+                retry += 1
+                if retry >= 3:
+                    break
+            
     
 
     async def crawl(self):
