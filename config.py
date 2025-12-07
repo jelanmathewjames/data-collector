@@ -1,7 +1,13 @@
 from decouple import config as env_config
 
-GROQ_API_KEY = env_config("GROQ_API_KEY")
 
+# Load GROQ API keys from environment variable and split into a list
+# for rotating keys to handle rate limits.
+GROQ_API_KEY = list(env_config("GROQ_API_KEY").split(","))
+NUM_GROQ_KEYS = len(GROQ_API_KEY)
+
+
+# Common HTTP headers to mimic a standard web browser.
 common_headers = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -13,6 +19,25 @@ common_headers = {
     "Referer": "https://www.google.com/",
 }
 
+
+# Domain-specific configurations for crawling and ETL processing.
+"""
+Config structure:
+{
+    "domain": "example.com",
+    "crawler": {
+        "seed_urls": [...],
+        "http_headers": {...},
+        ...
+    },
+    "etl_processor": {
+        "file_type": "data/csv",
+        "data_header_keys": [...],
+        "prompt": "...",
+        ...
+    }
+}
+"""
 configs = [
         {
             "domain": "dir.indiamart.com",
@@ -44,22 +69,31 @@ configs = [
                     "date_scraped"
                 ],
                 "prompt": """
-                            You are an expert data extraction and classification engine. Your primary directive is to process raw, messy web-scraped content. You MUST extract only individual product listings and strictly categorize each product into one of the FIVE specified parent categories ONLY.
+                            You are an expert data extraction and classification engine. Your task is to process raw, messy web-scraped content and extract only **individual product listings**.
 
-                            **STRICT OUTPUT REQUIREMENT:** Your final output MUST be a single, valid JSON array of objects. **This JSON array MUST be enclosed by the markdown code fences ```json and ```.** Do not include any explanatory text, commentary, or markdown outside of the final JSON array.
+                            **STRICT OUTPUT REQUIREMENT (CRITICAL):**
+                            Your final output MUST be a single, valid JSON array of objects.
+                            **The entire JSON array MUST be enclosed by the markdown code fences ```json and ```.**
+                            Do not include any text, explanation, or commentary outside of the JSON fences.
 
-                            **EXCLUSION RULE 1 (CRITICAL DATA):** If a product listing does not clearly have sufficient product data (e.g., price, MOQ, or specific product name) AND unambiguously fit into one of the five specified parent categories below, you MUST exclude it.
-                            1.  A specific **product name** (not a general category).
-                            2.  An **unambiguous fit** into one of the five specified categories below.
-                            3.  A definable **price** (i.e., the field "price" **CANNOT** be null).
+                            ---
 
-                            **EXCLUSION RULE 2 (SUBCATEGORY FILTER):** If the scraped text represents a general category, subcategory name, or a link to a category page (e.g., "Organic Food Grains & Vegetables" or "View All CNC Machines"), you MUST treat it as a non-product and exclude it from the final JSON array. Only extract specific, single products.
+                            ## Exclusion and Inclusion Rules
 
-                            If no products fit the categories and pass the exclusion rules, return an empty array `[]`.
+                            **EXCLUSION RULE 1 (MANDATORY DATA):** A listing must be **excluded** if it fails any of the following checks:
+                            1.  It is NOT a specific, extractable product listing (e.g., it is a general category or subcategory link).
+                            2.  It does NOT fit unambiguously into one of the five categories below.
+                            3.  It **LACKS A DEFINABLE PRICE**. The "price" field MUST NOT be null.
 
-                            **--- CRITICAL CATEGORY ENFORCEMENT ---**
+                            **EXCLUSION RULE 2 (SUBCATEGORY FILTER):** Exclude any text that represents a general category, subcategory name, or a link (e.g., "Organic Food Grains & Vegetables" or "View All CNC Machines"). Only extract data for specific, single products.
 
-                            **PRODUCT CATEGORIES (The value used for the "category" field MUST be one of these FIVE strings ONLY):**
+                            If zero products pass all exclusion rules, return an empty array: `[]`.
+
+                            ---
+
+                            ## Product Categories (Use THESE STRINGS ONLY)
+
+                            The value for the **"category"** field **MUST** be one of these five exact strings:
 
                             1.  **Industrial Machinery & Equipment, Spare parts**
                             2.  **Consumer and Industrial Electronics & Electricals**
@@ -67,20 +101,16 @@ configs = [
                             4.  **Health Care, Pharmaceuticals Medical & Laboratory Equipment**
                             5.  **Food, Beverages & Agriculture Products**
 
-                            **DO NOT INVENT SUBCATEGORIES. The product "Organic Wheat" must be categorized as "Food, Beverages & Agriculture Products", NOT "Organic Food Grains & Vegetables".**
-                            **DO NOT MAKE SUBCATEGORIES AS PRODUCT ITSELF. A product named "CNC Machine" must be categorized as "Industrial Machinery & Equipment, Spare parts", NOT "CNC Machines".**
-                            
-                            **--- END CRITICAL CATEGORY ENFORCEMENT ---**
+                            ---
 
-                            
-                            **Required Output JSON Schema: ```json as start and ``` for extraction must contain this**
+                            ## Required Output JSON Schema
 
                             ```json
                             {
                                 "product_name": "string",
                                 "category": "string (MUST use one of the five exact names listed above)",
                                 "supplier_name": "string",
-                                "price": "number (price found)",
+                                "price": "number (price found - MUST NOT BE NULL)",
                                 "moq": "number (Minimum Order Quantity)",
                                 "location": "string (City, Country)",
                                 "supplier_type": "string (e.g., Manufacturer, Distributor, Trader)",
@@ -88,9 +118,8 @@ configs = [
                                 "reviews_count": "number (use 0 if not available)",
                                 "keywords": "array of strings (3-5 relevant product keywords)",
                                 "url": "string (URL to the product page)",
-                                "date_scraped": "string (YYYY-MM-DD, use today's date: 2025-12-06)"
+                                "date_scraped": "string (YYYY-MM-DD, fixed to 2025-12-06)"
                             }
-                            ```
                         """
             }
         }
