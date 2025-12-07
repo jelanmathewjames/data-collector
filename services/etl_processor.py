@@ -133,10 +133,14 @@ class ETLProcessor:
                 self.global_data_store[self.domain]["data_queue"].get
             )
             next_urls, cleaned_content = await self.extract(url, content)
-            for url in next_urls:
-                self.global_data_store[self.domain]["url_queue"].put(url)
+            for n_url in next_urls:
+                self.global_data_store[self.domain]["url_queue"].put(n_url)
+            print("Updated queue with new URLs from ETLProcessor." 
+                  f"Newly added {len(next_urls)} URLs."
+                  f"Total {self.global_data_store[self.domain]['url_queue'].qsize()} URLs.")
             transformed_content = await self.transform(cleaned_content)
             if transformed_content:
+                print(f"Newly extracted {len(transformed_content)} items from {url}.")
                 await self.load(transformed_content)
 
 
@@ -157,6 +161,7 @@ async def infer_product_data(prompt: str, content: str) -> List[Dict]:
 
     :return: List[Dict]: Inferred structured data
     """
+    global current_key_index, client
     try:
         completion = client.chat.completions.create(
             model="llama-3.1-8b-instant",
@@ -215,7 +220,7 @@ def extract_json_from_markdown(text: str) -> tuple[str, bool]:
                 json_string = json_string[:find_last_opening]
                 find_last_comma = json_string.rfind(",")
                 json_string = json_string[:find_last_comma] + "]"
-                
+
             return json_string
         except Exception as e:
             print(f"Error extracting JSON from markdown: {e}")
