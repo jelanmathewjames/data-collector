@@ -3,6 +3,7 @@ import json
 import csv
 import asyncio
 import multiprocessing
+from functools import partial
 from typing import Dict, List
 from io import StringIO
 from urllib.parse import urljoin, urlparse
@@ -197,16 +198,28 @@ async def infer_product_data(prompt: str, content: str) -> List[Dict]:
     """
     global current_key_index, client
     try:
-        completion = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
-            messages=[
-                { "role": "system", "content": prompt },
-                { "role": "user", "content": content }
-            ],
-            temperature=0.2,
-            top_p=0.9,
-            stream=False,
-            stop=None
+        # Use a partial function to bind the keyword arguments for the blocking call
+        # Executor never takes keyword arguments, so we use a partial function
+        blocking_function_call = partial(
+            client.chat.completions.create,
+            **{
+                "model": "llama-3.1-8b-instant",
+                "messages": [
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": content}
+                ],
+                "temperature": 0.2,
+                "top_p": 0.9,
+                "stream": False,
+                "stop": None
+            }
+        )
+        # Run the blocking function in an executor to avoid blocking the event loop
+        loop = asyncio.get_event_loop()
+        completion = await loop.run_in_executor(
+            None,
+            blocking_function_call,
+            
         )
         return json.loads( 
             extract_json_from_markdown(completion.choices[0].message.content)
