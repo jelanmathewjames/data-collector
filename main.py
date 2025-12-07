@@ -1,10 +1,12 @@
-import asyncio
+import os
 import signal
 import multiprocessing
 
-from config import common_headers, configs
+from config import common_headers, configs, DATA_PATH, STATE_PATH
 from services.crawler import Crawler
 from services.etl_processor import ETLProcessor
+from utils import  run_loop_in_process, load_state_from_file, signal_handler
+            
 
 def main():
     """
@@ -13,27 +15,44 @@ def main():
     each process runs an event loop that handles both crawling and ETL processing tasks.
     """
 
+    # Ensure data and state paths exist
+    os.makedirs(DATA_PATH, exist_ok=True)
+    os.makedirs(STATE_PATH, exist_ok=True)
+
     processes = []
 
     # setup a global data store and visited URLs across processes.
     mp_manager = multiprocessing.Manager()
     visited_urls = mp_manager.dict()
     global_data_store = mp_manager.dict()
+
+    # Load previous state if available
+    global_data_store, visited_urls = load_state_from_file(
+        mp_manager, 
+        global_data_store,
+        visited_urls,
+    )
+    
     
     for config in configs:
         print(f"Starting processes for domain: {config['domain']}")
-        
-        # Initialize queues for each domain and store them in the global data store.
-        data_queue = mp_manager.Queue()
-        url_queue = mp_manager.Queue()
-        global_data_store[config["domain"]] = {
-            "url_queue": url_queue,
-            "data_queue": data_queue
-        }
 
         # Extract crawler and ETL processor configurations
         crawler_config = config.get("crawler", {})
         etl_processor_config = config.get("etl_processor", {})
+        
+        # Initialize queues for each domain and store them in the global data store.
+        if not config["domain"] in global_data_store:
+            data_queue = mp_manager.Queue()
+            url_queue = mp_manager.Queue()
+            global_data_store[config["domain"]] = {
+                "url_queue": url_queue,
+                "data_queue": data_queue
+            }
+            seed_urls = crawler_config.get("seed_urls", [])
+            for url in seed_urls:
+                url_queue.put(url)
+            del crawler_config["seed_urls"]
 
         crawler_config["global_data_store"] = global_data_store
         etl_processor_config["global_data_store"] = global_data_store
@@ -52,26 +71,6 @@ def main():
         crawler = Crawler(**crawler_config)
         etl_processor = ETLProcessor(**etl_processor_config)
 
-        def run_loop_in_process(crawler_instance, etl_processor_instance):
-            """
-            Run an event loop in a separate process to handle crawling and ETL processing.
-            
-            :param crawler_instance: Description
-            :param etl_processor_instance: Description
-            """
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            
-            loop.create_task(crawler.crawl())
-            loop.create_task(etl_processor.process())
-            
-            try:
-                loop.run_forever()
-            except KeyboardInterrupt:
-                pass
-            finally:
-                loop.close()
-
         # Start a new process
         p = multiprocessing.Process(
             target=run_loop_in_process, 
@@ -81,20 +80,16 @@ def main():
         processes.append(p)
     
 
-    def signal_handler(signum, frame):
-        """
-        Handle termination signals to gracefully shut down all worker processes.
-        
-        :param signum: Description
-        :param frame: Description
-        """
-        print("\nTermination signal received. Shutting down worker processes...")
-        
-        for p in processes:
-            if p.is_alive():
-                p.terminate()
-
-    signal.signal(signal.SIGINT, signal_handler)
+    signal.signal(
+        signal.SIGINT, 
+        lambda signum, frame: signal_handler(
+            signum, 
+            frame, 
+            processes, 
+            global_data_store, 
+            visited_urls
+        )
+    )
 
     # Wait for all processes to complete
     try:
@@ -102,7 +97,7 @@ def main():
             p.join()
         
     except KeyboardInterrupt:
-        signal_handler(None, None)
+        pass
 
 
 if __name__ == "__main__":

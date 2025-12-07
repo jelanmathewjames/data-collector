@@ -15,7 +15,6 @@ class Crawler:
             global_data_store: Dict[str, Dict[str, multiprocessing.Queue]],
             visited_urls: Dict[str, bool],
             domain: str,
-            seed_urls: list[str],
             http_headers: dict,
             max_redirects: int = 5,
             timeout: float = 30.0,
@@ -27,7 +26,6 @@ class Crawler:
         :param global_data_store: Shared data store across processes
         :param visited_urls: Shared visited URLs across processes
         :param domain: Domain to crawl
-        :param seed_urls: List of seed URLs to start crawling from
         :param http_headers: HTTP headers to use for requests
         :param max_redirects: Maximum number of redirects to follow
         :param timeout: Timeout for HTTP requests
@@ -41,8 +39,6 @@ class Crawler:
         self.sleep_interval = sleep_interval
         self.domain = domain
         self.robots_parsers = asyncio.run(self.load_robots_txt(f"https://{domain}"))
-        for url in seed_urls:
-            self.global_data_store[domain]["url_queue"].put(url)
 
 
     async def load_robots_txt(self, base_url: str) -> RobotFileParser | None:

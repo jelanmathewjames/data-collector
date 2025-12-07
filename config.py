@@ -6,6 +6,9 @@ from decouple import config as env_config
 GROQ_API_KEY = list(env_config("GROQ_API_KEY").split(","))
 NUM_GROQ_KEYS = len(GROQ_API_KEY)
 
+# Paths for storing data and state information.
+DATA_PATH = env_config("DATA_PATH", default="data/")
+STATE_PATH = env_config("STATE_PATH", default="state/")
 
 # Common HTTP headers to mimic a standard web browser.
 common_headers = {

@@ -11,7 +11,7 @@ import aiofiles
 from bs4 import BeautifulSoup
 from groq import Groq, RateLimitError
 
-from config import GROQ_API_KEY, NUM_GROQ_KEYS
+from config import GROQ_API_KEY, NUM_GROQ_KEYS, DATA_PATH
 
 
 class ETLProcessor:
@@ -90,10 +90,9 @@ class ETLProcessor:
         """
 
         # Determine file path based on domain and file type
-        file_path = f"data/{self.domain.replace('.', '_')}_data.{self.file_type.split('/')[-1]}"
+        file_path = f"{DATA_PATH}/{self.domain.replace('.', '_')}_data.{self.file_type.split('/')[-1]}"
     
         if self.file_type == "data/csv":
-
             # Check if file exists to decide whether to write header
             file_exists = await asyncio.to_thread(os.path.exists, file_path)
             write_header = True
@@ -142,8 +141,9 @@ class ETLProcessor:
         domain = url_parse_obj.netloc
         # Check if the URL belongs to the target domain
         # If not, add it to the correct domain's queue
-        if domain != self.domain and domain in self.global_data_store:
-            self.global_data_store[domain]["url_queue"].put(url)
+        if domain != self.domain:
+            if domain in self.global_data_store:
+                self.global_data_store[domain]["url_queue"].put(url)
             return False, f"Domain mismatch added to its correct queue {self.domain} vs {domain}"
         return True, None
     
@@ -167,7 +167,6 @@ class ETLProcessor:
             for n_url in next_urls:
                 status, reason = await self.sanitize_url(n_url)
                 if status is False:
-                    print(f"[ETL] Skipping: {n_url} Reason: {reason}")
                     continue
                 self.global_data_store[self.domain]["url_queue"].put(n_url)
             print("[ETL] Updated queue with new URLs from ETLProcessor." 
